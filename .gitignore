@@ -1,0 +1,40 @@
+﻿
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# AI models
+models/
+data/models/
+*.onnx
+*.nemo
+*.gguf
+*.safetensors
+*.pth
+
+# Personal data and recordings
+data/recordings/
+recordings/
+*.wav
+*.mp3
+*.flac
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+logs/
+*.log
