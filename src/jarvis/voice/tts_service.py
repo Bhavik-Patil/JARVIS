@@ -138,8 +138,39 @@ def segment_for_speech(text: str, max_chars: int = 240) -> list[str]:
         # Each sentence is its own segment unless it exceeds max_chars
         if len(s) <= max_chars:
             segments.append(s)
-        else:
-            segments.append(s)
+            continue
+
+        # If sentence exceeds max_chars, split it into words
+        current_segment = []
+        current_len = 0
+        words = s.split()
+
+        for word in words:
+            # If word itself is longer than max_chars, split it
+            if len(word) > max_chars:
+                # First, add the current segment if it has content
+                if current_segment:
+                    segments.append(" ".join(current_segment))
+                    current_segment = []
+                    current_len = 0
+
+                # Split the long token
+                for i in range(0, len(word), max_chars):
+                    segments.append(word[i:i+max_chars])
+                continue
+
+            # If word fits in current segment, add it
+            if current_len + len(word) + (1 if current_segment else 0) <= max_chars:
+                current_segment.append(word)
+                current_len += len(word) + (1 if len(current_segment) > 1 else 0)
+            else:
+                # Start new segment
+                segments.append(" ".join(current_segment))
+                current_segment = [word]
+                current_len = len(word)
+
+        if current_segment:
+            segments.append(" ".join(current_segment))
 
     return segments
 
@@ -176,7 +207,8 @@ class TTSManager:
                 if job is None:  # Sentinel for shutdown
                     break
                 segments, lang, cancel_event = job
-                self._current_cancel = cancel_event
+                with self._play_lock:
+                    self._current_cancel = cancel_event
 
                 for segment in segments:
                     if self._closed.is_set() or cancel_event.is_set():
@@ -188,13 +220,29 @@ class TTSManager:
                         continue
 
                     with self._play_lock:
+                        # Hold the lock across the cancel check and playback start
+                        # so /stop cannot interleave between them.
                         if self._closed.is_set() or cancel_event.is_set():
                             continue
-                        sd.play(data, sr)
+                        try:
+                            sd.play(data, sr)
+                        except Exception as e:
+                            log.error(f"Playback start failed: {e}")
+                            continue
 
-                    sd.wait()
+                    # Never hold the lock during wait or synthesis.
+                    try:
+                        sd.wait()
+                    except Exception as e:
+                        log.error(f"Playback wait failed: {e}")
+                        try:
+                            sd.stop()
+                        except Exception:
+                            pass
+                        continue
 
-                self._current_cancel = None
+                with self._play_lock:
+                    self._current_cancel = None
 
         self._worker = threading.Thread(target=worker_loop, daemon=True)
         self._worker.start()
@@ -243,8 +291,9 @@ class TTSManager:
         cancel_event = threading.Event()
 
         # Cancel any currently playing speech
-        if self._current_cancel is not None:
-            self._current_cancel.set()
+        with self._play_lock:
+            if self._current_cancel is not None:
+                self._current_cancel.set()
 
         try:
             self._queue.put_nowait((segments, lang, cancel_event))
@@ -261,9 +310,10 @@ class TTSManager:
 
     def stop_current_speech(self) -> None:
         """Stop active and pending speech immediately."""
-        if self._current_cancel is not None:
-            self._current_cancel.set()
-        sd.stop()
+        with self._play_lock:
+            if self._current_cancel is not None:
+                self._current_cancel.set()
+            sd.stop()
         try:
             self._queue.get_nowait()
             self._queue.task_done()
@@ -273,9 +323,10 @@ class TTSManager:
     def close(self) -> None:
         """Shutdown the speech worker cleanly."""
         self._closed.set()
-        if self._current_cancel is not None:
-            self._current_cancel.set()
-        sd.stop()
+        with self._play_lock:
+            if self._current_cancel is not None:
+                self._current_cancel.set()
+            sd.stop()
         try:
             self._queue.put_nowait(None)
         except Full:
