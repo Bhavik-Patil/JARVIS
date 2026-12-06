@@ -15,17 +15,20 @@ MODEL_PATH = "C:/Project/JARVIS/data/models/whisper-small"
 
 class STTService:
     def __init__(self, config=None):
-        self.config = config or load_config()
+        self.config = config
         self.model: Optional[WhisperModel] = None
         self._device = "cpu"
         self._compute_type = "int8"
+        # Get model path from config, fall back to default
+        model_path = getattr(config, "stt_model_path", MODEL_PATH) if config else MODEL_PATH
+        self._model_path = model_path
 
     def load_model(self) -> None:
         if self.model is not None:
             return
         log.info("Loading faster-whisper-small model...")
         start = time.time()
-        self.model = WhisperModel(MODEL_PATH, device=self._device, compute_type=self._compute_type)
+        self.model = WhisperModel(self._model_path, device=self._device, compute_type=self._compute_type)
         log.info(f"Model loaded in {time.time()-start:.2f}s")
 
     def transcribe(self, audio_path: str, language: Optional[str] = None) -> tuple[str, str]:
