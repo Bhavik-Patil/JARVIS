@@ -27,7 +27,7 @@ class STTService:
         self._device = "cpu"
         self._compute_type = "int8"
         # Get model path from config, fall back to default
-        model_path = getattr(config, "stt_model_path", MODEL_PATH) if config else MODEL_PATH
+        model_path = getattr(self.config, "stt_model_path", MODEL_PATH)
         self._model_path = model_path
 
     @property
