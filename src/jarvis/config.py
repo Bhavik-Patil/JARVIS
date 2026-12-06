@@ -18,7 +18,7 @@ class Config:
     sample_rate: int = int(os.getenv("SAMPLE_RATE", "16000"))
     max_record_seconds: int = int(os.getenv("MAX_RECORD_SECONDS", "30"))
     voice_enabled: bool = os.getenv("VOICE_ENABLED", "True").lower() == "true"
-    default_language: str = os.getenv("DEFAULT_LANGUAGE", "auto") # en, hi, mr, auto
+    default_language: str = os.getenv("DEFAULT_LANGUAGE", "auto")  # en, hi, mr, auto
 
     def validate(self) -> None:
         if not self.ollama_base_url.startswith(("http://", "https://")):

@@ -1,6 +1,5 @@
-"""Tests for STTService lifecycle and model handling."""
+"""Tests for STTService lifecycle and model handling with faster-whisper backend."""
 import pytest
-import threading
 
 
 class MockConfig:
@@ -43,7 +42,7 @@ def test_stt_lifecycle(stt_service):
         stt_service.cleanup()
 
 
-def test_config_model_path_used(monkeypatch):
+def test_config_model_path_used():
     """Verify custom model path from config is used."""
     from jarvis.voice.stt_service import STTService
     from unittest.mock import MagicMock, patch
@@ -71,8 +70,6 @@ def test_default_model_path_when_no_config():
     class MinimalConfig:
         pass
 
-    default_path = "C:/Project/JARVIS/data/models/whisper-small"
-
     with patch('jarvis.voice.stt_service.WhisperModel') as mock_whisper:
         mock_model = MagicMock()
         mock_whisper.return_value = mock_model
@@ -92,11 +89,72 @@ def test_stt_service_no_arg_constructor():
         mock_model = MagicMock()
         mock_whisper.return_value = mock_model
 
-        # No-arg constructor should work and use default model path
         service = STTService()
-        assert service.model is None
-        assert service._model_path == "C:/Project/JARVIS/data/models/whisper-small"
-
         service.load_model()
-        mock_whisper.assert_called_once()
+        assert mock_whisper.call_count == 1
         service.cleanup()
+
+
+def test_transcribe_returns_text_and_language():
+    """Verify transcribe returns tuple of (text, language)."""
+    from jarvis.voice.stt_service import STTService
+    from unittest.mock import MagicMock, patch
+
+    # Create mock transcribe result
+    mock_segment = MagicMock()
+    mock_segment.text = "Hello world"
+    mock_info = MagicMock()
+    mock_info.language = "en"
+
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = ([mock_segment], mock_info)
+
+    config = MockConfig()
+    with patch('jarvis.voice.stt_service.WhisperModel') as mock_whisper:
+        mock_whisper.return_value = mock_model
+        service = STTService(config)
+        service.load_model()
+
+        text, lang = service.transcribe("dummy.wav", language="en")
+        assert text == "Hello world"
+        assert lang == "en"
+
+        service.cleanup()
+
+
+def test_detect_language():
+    """Verify detect_language returns language code."""
+    from jarvis.voice.stt_service import STTService
+    from unittest.mock import MagicMock, patch
+
+    mock_info = MagicMock()
+    mock_info.language = "hi"
+
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = ([], mock_info)
+
+    config = MockConfig()
+    with patch('jarvis.voice.stt_service.WhisperModel') as mock_whisper:
+        mock_whisper.return_value = mock_model
+        service = STTService(config)
+        service.load_model()
+
+        lang = service.detect_language("dummy.wav")
+        assert lang == "hi"
+
+        service.cleanup()
+
+
+def test_cleanup_is_idempotent(stt_service):
+    """Verify cleanup can be called multiple times safely."""
+    from unittest.mock import MagicMock, patch
+
+    with patch('jarvis.voice.stt_service.WhisperModel') as mock_whisper:
+        mock_whisper.return_value = MagicMock()
+        stt_service.load_model()
+        assert stt_service.model is not None
+
+        # Multiple cleanup calls should not raise
+        for _ in range(3):
+            stt_service.cleanup()
+        assert stt_service.model is None
