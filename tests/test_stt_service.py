@@ -56,15 +56,14 @@ def test_config_model_path_used():
         service = STTService(MockConfig(stt_model_path=custom_path))
         service.load_model()
 
-        # Verify custom path was passed
+        # Verify custom path was passed as first positional arg
         mock_whisper.assert_called_once()
-        call_args = mock_whisper.call_args
-        assert call_args[0][0] == custom_path or custom_path in str(call_args)
+        assert mock_whisper.call_args[0][0] == custom_path
 
 
 def test_default_model_path_when_no_config():
     """Verify default path is used when config lacks stt_model_path."""
-    from jarvis.voice.stt_service import STTService
+    from jarvis.voice.stt_service import MODEL_PATH, STTService
     from unittest.mock import MagicMock, patch
 
     class MinimalConfig:
@@ -78,6 +77,7 @@ def test_default_model_path_when_no_config():
         service.load_model()
 
         mock_whisper.assert_called_once()
+        assert mock_whisper.call_args[0][0] == MODEL_PATH
 
 
 def test_stt_service_no_arg_constructor():
@@ -100,14 +100,16 @@ def test_transcribe_returns_text_and_language():
     from jarvis.voice.stt_service import STTService
     from unittest.mock import MagicMock, patch
 
-    # Create mock transcribe result
-    mock_segment = MagicMock()
-    mock_segment.text = "Hello world"
+    # Create mock transcribe result (two segments exercise the join)
+    seg1 = MagicMock()
+    seg1.text = "Hello"
+    seg2 = MagicMock()
+    seg2.text = "world"
     mock_info = MagicMock()
     mock_info.language = "en"
 
     mock_model = MagicMock()
-    mock_model.transcribe.return_value = ([mock_segment], mock_info)
+    mock_model.transcribe.return_value = ([seg1, seg2], mock_info)
 
     config = MockConfig()
     with patch('jarvis.voice.stt_service.WhisperModel') as mock_whisper:
@@ -158,3 +160,36 @@ def test_cleanup_is_idempotent(stt_service):
         for _ in range(3):
             stt_service.cleanup()
         assert stt_service.model is None
+
+
+def test_transcribe_and_detect_lazy_load_model():
+    """Verify transcribe() and detect_language() load the model on demand."""
+    from jarvis.voice.stt_service import STTService
+    from unittest.mock import MagicMock, patch
+
+    seg = MagicMock()
+    seg.text = "नमस्कार"
+    info = MagicMock()
+    info.language = "hi"
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = ([seg], info)
+
+    with patch('jarvis.voice.stt_service.WhisperModel') as mock_whisper:
+        mock_whisper.return_value = mock_model
+        service = STTService(MockConfig())
+        assert service.model is None
+
+        # transcribe() must trigger the lazy load exactly once
+        text, lang = service.transcribe("dummy.wav")
+        assert (text, lang) == ("नमस्कार", "hi")
+        mock_model.transcribe.assert_called_with(
+            "dummy.wav", language=None, vad_filter=True
+        )
+        assert mock_whisper.call_count == 1
+        assert mock_whisper.call_args[1] == {"device": "cpu", "compute_type": "int8"}
+
+        # detect_language() reuses the loaded model (no second load)
+        assert service.detect_language("dummy.wav") == "hi"
+        assert mock_whisper.call_count == 1
+
+        service.cleanup()
