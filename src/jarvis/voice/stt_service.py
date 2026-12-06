@@ -14,7 +14,7 @@ log = __import__('logging').getLogger("jarvis.voice.stt_service")
 MODEL_PATH = "C:/Project/JARVIS/data/models/whisper-small"
 
 class STTService:
-    def __init__(self, config):
+    def __init__(self, config=None):
         self.config = config
         self.model: Optional[WhisperModel] = None
         self._device = "cpu"

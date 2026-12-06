@@ -9,7 +9,7 @@ from ..llm.ollama_client import OllamaClient
 from ..utils.logging_config import setup_logging
 from ..voice.audio_manager import AudioManager
 from ..voice.stt_service import STTService
-from ..voice.tts_service import TTSService
+from ..voice.tts_service import TTSService, TTSShutdownError
 from ..voice.language_manager import LanguageManager
 
 log = logging.getLogger("jarvis")
@@ -106,8 +106,12 @@ def main() -> None:
                 log.exception("Request failed")
                 print(f"\nError: {exc}")
     finally:
-        tts.close()
-        stt.cleanup()
+        try:
+            tts.close()
+        except TTSShutdownError as exc:
+            log.error(f"TTS shutdown incomplete: {exc}")
+        finally:
+            stt.cleanup()
 
 log.info("JARVIS started")
 if __name__ == "__main__":

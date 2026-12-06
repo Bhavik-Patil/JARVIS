@@ -81,3 +81,22 @@ def test_default_model_path_when_no_config():
         service.load_model()
 
         mock_whisper.assert_called_once()
+
+
+def test_stt_service_no_arg_constructor():
+    """Verify STTService can be constructed without any argument."""
+    from jarvis.voice.stt_service import STTService
+    from unittest.mock import MagicMock, patch
+
+    with patch('jarvis.voice.stt_service.WhisperModel') as mock_whisper:
+        mock_model = MagicMock()
+        mock_whisper.return_value = mock_model
+
+        # No-arg constructor should work and use default model path
+        service = STTService()
+        assert service.model is None
+        assert service._model_path == "C:/Project/JARVIS/data/models/whisper-small"
+
+        service.load_model()
+        mock_whisper.assert_called_once()
+        service.cleanup()

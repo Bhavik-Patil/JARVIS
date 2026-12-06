@@ -28,6 +28,10 @@ VOICE_MAP = {
 log = __import__('logging').getLogger("jarvis.voice.tts_service")
 
 
+class TTSShutdownError(RuntimeError):
+    """close() did not terminate the TTS worker within its bounded join."""
+
+
 def clean_for_tts(text: str) -> str:
     """Remove Markdown formatting from text while preserving content."""
     if not text or text.isspace():
@@ -97,15 +101,15 @@ def clean_for_tts(text: str) -> str:
             i += 1
     result = '\n'.join(result_lines)
 
-
-    # Clean up excessive whitespace
-    result = re.sub(r"\s{2,}", " ", result).strip()
-
-    # 7-10. Headings, blockquotes, lists
+    # 7-10. Headings, blockquotes, lists — must run before whitespace is
+    # collapsed, while line anchors still exist.
     result = re.sub(r"^#{1,6}\s+", "", result, flags=re.MULTILINE)
     result = re.sub(r"^>\s+", "", result, flags=re.MULTILINE)
     result = re.sub(r"^[\*\-+]+\s+", "", result, flags=re.MULTILINE)
     result = re.sub(r"^\d+\.\s+", "", result, flags=re.MULTILINE)
+
+    # Clean up excessive whitespace
+    result = re.sub(r"\s{2,}", " ", result).strip()
 
     # 11. Horizontal rules
     result = re.sub(r"^[\*\-=_]{3,}.*$", "", result, flags=re.MULTILINE)
@@ -188,11 +192,23 @@ class TTSManager:
         else:
             self.voice_paths = VOICE_MAP
 
+        # Cancellation generation (guarded by _play_lock): every stop/replacement
+        # increments it. Each job is stamped at submission; the worker refuses
+        # to play a job whose stamp != current generation, so a stop landing
+        # anywhere between submission and sd.play() invalidates the job.
+        self._cancel_gen = 0
+        self._current_cancel: Optional[threading.Event] = None
+        self._play_lock = threading.Lock()  # also guards _cancel_gen/_current_cancel
+
+        # Dedicated lock for serializing close() lifecycle (not _play_lock).
+        self._close_lock = threading.Lock()
+
         # Background worker setup
         self._queue: Queue = Queue(maxsize=1)
-        self._current_cancel: Optional[threading.Event] = None
-        self._play_lock = threading.Lock()
         self._closed = threading.Event()
+        # Set (under _close_lock) only once the worker is confirmed dead;
+        # a failed close() leaves it clear so a retry re-runs shutdown.
+        self._shutdown_complete = threading.Event()
         self._worker: Optional[threading.Thread] = None
         self._start_worker()
 
@@ -206,8 +222,14 @@ class TTSManager:
                     continue
                 if job is None:  # Sentinel for shutdown
                     break
-                segments, lang, cancel_event = job
+                segments, lang, cancel_event, gen = job
+
+                # Registration: only adopt this job as current if its submission
+                # stamp still matches — a stop/replacement since submission
+                # (however briefly the job sat dequeued) already invalidated it.
                 with self._play_lock:
+                    if gen != self._cancel_gen or self._closed.is_set() or cancel_event.is_set():
+                        continue
                     self._current_cancel = cancel_event
 
                 for segment in segments:
@@ -220,9 +242,9 @@ class TTSManager:
                         continue
 
                     with self._play_lock:
-                        # Hold the lock across the cancel check and playback start
-                        # so /stop cannot interleave between them.
-                        if self._closed.is_set() or cancel_event.is_set():
+                        # Recheck under the lock, held across check+play so a
+                        # stop/replacement cannot land between them.
+                        if gen != self._cancel_gen or self._closed.is_set() or cancel_event.is_set():
                             continue
                         try:
                             sd.play(data, sr)
@@ -242,7 +264,8 @@ class TTSManager:
                         continue
 
                 with self._play_lock:
-                    self._current_cancel = None
+                    if self._current_cancel is cancel_event:
+                        self._current_cancel = None
 
         self._worker = threading.Thread(target=worker_loop, daemon=True)
         self._worker.start()
@@ -290,49 +313,99 @@ class TTSManager:
 
         cancel_event = threading.Event()
 
-        # Cancel any currently playing speech
         with self._play_lock:
+            # Once close() has begun (_closed set before it takes this lock),
+            # speak is a no-op: no sd.stop(), no generation bump, no drain,
+            # no enqueue. Holding the lock makes insertion atomic w.r.t.
+            # close()'s drain+sentinel, so a job can never slip in after the
+            # drain and block the sentinel on the maxsize=1 queue.
+            if self._closed.is_set():
+                return
+            # Replacement: invalidate the current/queued job and actually
+            # interrupt live audio (setting the event alone leaves sd.wait()
+            # blocked in the portaudio stream).
             if self._current_cancel is not None:
                 self._current_cancel.set()
+            # shortcut: sd.stop() is unconditional (like stop_current_speech);
+            # a no-op when idle. The gen stamp below is the real guard.
+            try:
+                sd.stop()
+            except Exception:
+                pass
+            self._cancel_gen += 1
+            gen = self._cancel_gen
 
-        try:
-            self._queue.put_nowait((segments, lang, cancel_event))
-        except:
-            pass  # Queue full, drop old job and try again
+            # Ensure queue is clear for new job
             try:
                 self._queue.get_nowait()
             except Empty:
                 pass
+
             try:
-                self._queue.put_nowait((segments, lang, cancel_event))
-            except:
-                log.warning("Failed to enqueue speech")
+                self._queue.put_nowait((segments, lang, cancel_event, gen))
+            except Full:
+                log.warning("Queue full, dropping speech job")
 
     def stop_current_speech(self) -> None:
         """Stop active and pending speech immediately."""
         with self._play_lock:
             if self._current_cancel is not None:
                 self._current_cancel.set()
-            sd.stop()
-        try:
-            self._queue.get_nowait()
-            self._queue.task_done()
-        except Empty:
-            pass
+            try:
+                sd.stop()
+            except Exception as e:
+                log.error(f"sd.stop() failed: {e}")
+            # Invalidate everything submitted before this stop, including a
+            # job the worker has dequeued but not yet registered/started.
+            # Must happen after sd.stop attempt: a failed audio stop must never
+            # allow a stale job to become valid again.
+            self._cancel_gen += 1
+            # Drain any pending speech
+            try:
+                self._queue.get_nowait()
+            except Empty:
+                pass
 
     def close(self) -> None:
-        """Shutdown the speech worker cleanly."""
-        self._closed.set()
-        with self._play_lock:
-            if self._current_cancel is not None:
-                self._current_cancel.set()
-            sd.stop()
-        try:
-            self._queue.put_nowait(None)
-        except Full:
-            pass
-        if self._worker is not None and self._worker.is_alive():
-            self._worker.join(timeout=2.0)
+        """Shutdown the speech worker. Fully serialized via _close_lock; after a
+        TTSShutdownError retry, recognizes a worker that exited and does not
+        insert an orphan sentinel."""
+        with self._close_lock:
+            if self._shutdown_complete.is_set():
+                return
+            self._closed.set()
+            with self._play_lock:
+                if self._current_cancel is not None:
+                    self._current_cancel.set()
+                try:
+                    sd.stop()
+                except Exception as e:
+                    log.error(f"sd.stop() failed: {e}")
+                self._cancel_gen += 1
+            # Drain pending jobs; discarded jobs never play because _closed is set.
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except Empty:
+                    break
+                if item is not None:
+                    self._queue.task_done()
+            # Insert sentinel only if worker is still alive.
+            if self._worker is None or self._worker.is_alive():
+                try:
+                    self._queue.put(None, block=True, timeout=2.0)
+                except Full:
+                    pass
+            # Join without holding _play_lock — worker may need it to exit.
+            if self._worker is not None and self._worker.is_alive():
+                self._worker.join(timeout=2.0)
+                if self._worker.is_alive():
+                    raise TTSShutdownError(
+                        "TTS worker did not terminate within 2.0s of close(); "
+                        "it may be blocked in an audio operation sd.stop() could not interrupt"
+                    )
+            # Mark complete only after confirmed termination.
+            self._shutdown_complete.set()
 
 
 def synthesize(text: str, lang: str, piper_dir: str = PIPER_DIR) -> tuple[np.ndarray, int]:

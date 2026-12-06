@@ -27,6 +27,34 @@ def test_cli_shutdown_cleanup():
         mock_stt.cleanup.assert_called_once()
 
 
+def test_cli_shutdown_cleanup_runs_stt_even_if_tts_close_raises():
+    """stt.cleanup() must run even when tts.close() raises (nested try/finally)."""
+    from jarvis.cli.terminal import main
+    from unittest.mock import MagicMock, patch
+
+    mock_tts = MagicMock()
+    mock_tts.close.side_effect = RuntimeError("tts close boom")
+    mock_stt = MagicMock()
+
+    with patch('jarvis.cli.terminal.load_config'), \
+         patch('jarvis.cli.terminal.OllamaClient'), \
+         patch('jarvis.cli.terminal.Assistant'), \
+         patch('jarvis.cli.terminal.AudioManager'), \
+         patch('jarvis.cli.terminal.setup_logging'), \
+         patch('builtins.input', side_effect=KeyboardInterrupt), \
+         patch('jarvis.cli.terminal.TTSService', return_value=mock_tts), \
+         patch('jarvis.cli.terminal.STTService', return_value=mock_stt):
+
+        # The RuntimeError propagates out of main (no swallowing), but the
+        # nested finally must still have run stt.cleanup().
+        try:
+            main()
+        except RuntimeError:
+            pass
+        mock_tts.close.assert_called_once()
+        mock_stt.cleanup.assert_called_once()
+
+
 def test_cli_stop_command():
     """Verify /stop calls stop_current_speech."""
     from jarvis.cli.terminal import main

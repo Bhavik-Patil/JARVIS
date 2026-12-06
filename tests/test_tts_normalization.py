@@ -57,11 +57,33 @@ class TestCleanForTTS:
         assert ">" not in result
         assert "This is quoted text" in result
 
-    def test_removes_bullet_lists(self):
-        """Dash bullets removed and line breaks preserved."""
+    def test_marathi_text(self):
+        """Marathi (Devanagari) text should be preserved."""
         from jarvis.voice.tts_service import clean_for_tts
-        result = clean_for_tts("- Item 1\n- Item 2")
-        assert result == "Item 1\nItem 2"
+        text = "या पुस्तકાंची माहिती मिळવો"
+        assert clean_for_tts(text) == text
+
+    def test_technical_identifiers(self):
+        """C++17 and GPT-4 should be preserved."""
+        from jarvis.voice.tts_service import clean_for_tts
+        assert clean_for_tts("Use C++17 features") == "Use C++17 features"
+        assert clean_for_tts("The GPT-4 model") == "The GPT-4 model"
+
+    def test_image_alt_text(self):
+        """Image alt-text should be extracted."""
+        from jarvis.voice.tts_service import clean_for_tts
+        assert clean_for_tts("![Screenshot of settings](settings.png)") == "Screenshot of settings"
+
+    def test_ordered_list(self):
+        """Ordered list formatting should be removed, content preserved."""
+        from jarvis.voice.tts_service import clean_for_tts
+        assert clean_for_tts("1. First\n2. Second") == "First\nSecond"
+
+    def test_table_numeric_values(self):
+        """Numeric values in tables should be preserved."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("| Name | Value |\n|---|---|\n| A | 42 |")
+        assert "42" in result
 
     def test_converts_tables_to_sentences(self):
         """Tables become sentences."""
@@ -82,6 +104,64 @@ class TestCleanForTTS:
         assert "नमस्ते" in result
         assert "भिम" in result
         assert "आपका स्वागत" in result
+
+    def test_preserves_marathi_text(self):
+        """Marathi characters preserved through markdown stripping."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("या *पुस्तकांची* माहिती मिळवणे योग्य आहे।")
+        assert "पुस्तकांची" in result
+        assert "माहिती" in result
+
+    def test_preserves_technical_identifiers(self):
+        """Technical identifiers like C++17, GPT-4 preserved."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("Use C++17 features with the GPT-4 model.")
+        assert "C++17" in result
+        assert "GPT-4" in result
+
+    def test_extracts_image_alt_text(self):
+        """Image alt-text extracted and filename removed."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("![Screenshot of settings](settings.png)")
+        assert "Screenshot of settings" in result
+        assert "settings.png" not in result
+
+
+class TestOrderedLists:
+    """Tests for ordered-list normalization."""
+
+    def test_removes_ordered_lists(self):
+        """Numbered lists have markers removed, line breaks preserved."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("1. First item\n2. Second item\n3. Third item")
+        assert result == "First item\nSecond item\nThird item"
+
+    def test_removes_mixed_numbered_lists(self):
+        """Mixed numbered and bullet lists handled correctly."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("1. First\n- Bullet\n2. Second")
+        assert "First" in result
+        assert "Bullet" in result
+        assert "Second" in result
+
+    def test_removes_dash_bullet_lists(self):
+        """Dash bullets are stripped (regression: list stripping must run
+        before whitespace collapsing destroys the line anchors)."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("- Item 1\n- Item 2")
+        assert result == "Item 1\nItem 2"
+
+
+class TestTableNumericValues:
+    """Tests for numeric values in Markdown tables."""
+
+    def test_preserves_numeric_values_in_tables(self):
+        """Numeric values should not be stripped from table cells."""
+        from jarvis.voice.tts_service import clean_for_tts
+        result = clean_for_tts("| Metric | Value |\n|--------|-------|\n| Price | 199.99 |")
+        assert "199.99" in result
+        # Table should become readable text, not lose numbers
+        assert "Price" in result or "Value" in result
 
 
 class TestSegmentForSpeech:
