@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from typing import Optional, Any
+from typing import Optional
 
 from faster_whisper import WhisperModel
 
@@ -23,7 +23,7 @@ class STTService:
 
     def __init__(self, config=None):
         self.config = config or load_config()
-        self._model: Optional[Any] = None
+        self._model: Optional[WhisperModel] = None
         self._device = "cpu"
         self._compute_type = "int8"
         # Get model path from config, fall back to default
@@ -31,11 +31,11 @@ class STTService:
         self._model_path = model_path
 
     @property
-    def model(self) -> Optional[Any]:
+    def model(self) -> Optional[WhisperModel]:
         return self._model
 
     @model.setter
-    def model(self, value: Optional[Any]) -> None:
+    def model(self, value: Optional[WhisperModel]) -> None:
         self._model = value
 
     def load_model(self) -> None:

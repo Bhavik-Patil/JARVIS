@@ -39,9 +39,13 @@ No model card or official documentation for any "Gama" speech-to-text model coul
 
 | Package | Languages | Code-Switching |
 |---------|-----------|----------------|
-| **faster-whisper** | 100+ including hi, mr | ✅ Partial |
-| **Vosk** | Multiple Indian models | Limited |
-| **Whisper** (OpenAI) | 100+ including hi, mr | Better with code-switching |
+| **faster-whisper** | 100+ including hi, mr<sup>†</sup> | ✅ Partial |
+| **Vosk** | Multiple Indian models<sup>‡</sup> | Limited |
+| **Whisper** (OpenAI) | 100+ including hi, mr<sup>†</sup> | Better with code-switching |
+
+<sup>†</sup> *Language codes hi/mr claimed from package documentation (not independently verified for all Indian languages).*
+
+<sup>‡</sup> *Vosk provides pre-trained Indian language models via the Vosk API; documentation: https://alphacephei.com/vosk/models*.
 
 ### 5. Reasons for Abandonment
 
